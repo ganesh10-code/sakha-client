@@ -144,6 +144,27 @@ const messageSchema: Schema<IMessage> = new Schema(
       type: Boolean,
       default: undefined,
     },
+    sourceType: {
+      type: String,
+    },
+    confidenceScore: {
+      type: Number,
+    },
+    matchedQuestion: {
+      type: String,
+    },
+    ragMatchedQuestion: {
+      type: String,
+    },
+    retrievalSource: {
+      type: String,
+    },
+    normalizedQuery: {
+      type: String,
+    },
+    originalQuery: {
+      type: String,
+    },
   },
   { timestamps: true },
 );

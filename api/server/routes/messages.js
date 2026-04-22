@@ -391,6 +391,35 @@ router.put('/:conversationId/:messageId/feedback', validateMessageReq, async (re
       { context: 'updateFeedback' },
     );
 
+    // [Vi-Sakha] Dispatch to Production Intelligence Layer
+    try {
+      if (updatedMessage && updatedMessage.originalQuery && feedback) {
+        const axios = require('axios');
+        const isUp = 
+          feedback === 'up' || 
+          feedback === 'upvote' || 
+          feedback?.rating === 'upvote' || 
+          feedback?.rating === 'thumbsUp' ||
+          feedback?.rating === 'positive';
+        const rating = isUp ? 'up' : 'down';
+
+        await axios.post('http://localhost:3091/feedback', {
+          question: updatedMessage.originalQuery,
+          correctedQuestion: updatedMessage.normalizedQuery,
+          sourceType: updatedMessage.sourceType || 'UNKNOWN',
+          confidenceScore: updatedMessage.confidenceScore || 0,
+          rating,
+          generatedAnswer: updatedMessage.text || '',
+          userId: req.user.id,
+          conversationId,
+          message_id: messageId,
+          query_log_id: updatedMessage.queryLogId || null
+        });
+      }
+    } catch (apiErr) {
+      logger.error('Failed to dispatch feedback to Vi-Sakha API: ' + apiErr.message);
+    }
+
     res.json({
       messageId,
       conversationId,

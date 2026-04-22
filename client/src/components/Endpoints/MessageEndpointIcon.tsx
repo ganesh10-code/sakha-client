@@ -134,8 +134,8 @@ const MessageEndpointIcon: React.FC<IconProps> = (props) => {
       name: 'ChatGPT',
     },
     [EModelEndpoint.google]: {
-      icon: getGoogleIcon(model, size),
-      name: getGoogleModelName(model),
+      icon: <img src="/assets/logo.svg" alt="Sakha" style={{ width: size * 0.8, height: size * 0.8 }} />,
+      name: 'Sakha',
     },
     [EModelEndpoint.anthropic]: {
       icon: <AnthropicIcon size={size * 0.5555555555555556} />,

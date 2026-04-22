@@ -260,6 +260,13 @@ async function updateMessage(req, message, metadata) {
       isCreatedByUser: updatedMessage.isCreatedByUser,
       tokenCount: updatedMessage.tokenCount,
       feedback: updatedMessage.feedback,
+      sourceType: updatedMessage.sourceType,
+      confidenceScore: updatedMessage.confidenceScore,
+      matchedQuestion: updatedMessage.matchedQuestion,
+      ragMatchedQuestion: updatedMessage.ragMatchedQuestion,
+      retrievalSource: updatedMessage.retrievalSource,
+      normalizedQuery: updatedMessage.normalizedQuery,
+      originalQuery: updatedMessage.originalQuery,
     };
   } catch (err) {
     logger.error('Error updating message:', err);

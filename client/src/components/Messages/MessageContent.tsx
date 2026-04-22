@@ -25,6 +25,7 @@ const MessageContainer = React.memo(
   },
 );
 
+
 export default function MessageContent(props: TMessageProps) {
   const { conversation, handleScroll, isSubmitting } = useMessageProcess({
     message: props.message,
@@ -42,6 +43,7 @@ export default function MessageContent(props: TMessageProps) {
       <MessageContainer handleScroll={handleScroll}>
         <div className="m-auto justify-center p-4 py-2 md:gap-6">
           <ContentRender {...props} isSubmitting={isSubmitting} />
+
         </div>
       </MessageContainer>
       <MultiMessage

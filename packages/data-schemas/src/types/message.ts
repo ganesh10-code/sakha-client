@@ -41,6 +41,13 @@ export interface IMessage extends Document {
   metadata?: Record<string, unknown>;
   attachments?: unknown[];
   expiredAt?: Date;
+  sourceType?: string;
+  confidenceScore?: number;
+  matchedQuestion?: string;
+  ragMatchedQuestion?: string;
+  retrievalSource?: string;
+  normalizedQuery?: string;
+  originalQuery?: string;
   createdAt?: Date;
   updatedAt?: Date;
 }

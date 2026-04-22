@@ -18,7 +18,10 @@ const loginController = async (req, res) => {
 
     const token = await setAuthTokens(req.user._id, res);
 
-    return res.status(200).send({ token, user });
+    // Role-based redirect: admins go to the governance dashboard
+    const redirectUrl = user.role === 'ADMIN' ? 'http://localhost:3092' : null;
+
+    return res.status(200).send({ token, user, redirectUrl });
   } catch (err) {
     logger.error('[loginController]', err);
     return res.status(500).json({ message: 'Something went wrong' });

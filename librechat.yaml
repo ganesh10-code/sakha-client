@@ -1,160 +1,86 @@
 # https://www.librechat.ai/docs/configuration/librechat_yaml
+# Vi-Sakha LOCAL DEVELOPMENT CONFIG
 version: 1.2.1
 
 cache: true
 
 interface:
-  mcpServers:
-    placeholder: "Sources"
-    use: true
-    create: true
-    share: true
-    trustCheckbox:
-      label: "I trust this server"
-      subLabel: "Only enable servers you trust"
-  customWelcome: 'Welcome to Sakha!'
+  customWelcome: 'Welcome to Vi-Sakha! (Local Dev)'
   fileSearch: false
   webSearch: false
-  privacyPolicy:
-    externalUrl: 'https://vicharanashala.ai'
-    openNewTab: true
-  termsOfService:
-    externalUrl: 'https://vicharanashala.ai'
-    openNewTab: true
-    modalAcceptance: true
-    modalTitle: 'Terms of Service for Sakha | sakha.vicharanashala.ai'
-    modalContent: |
-      # Terms and Conditions for Sakha / sakha.vicharanashala.ai 
-
-      *Effective Date: December 22, 2025* 
-
-      Welcome to **sakha.vicharanashala.ai**, the informational and research platform for the beta development of Sakha, available at [https://sakha.vicharanashala.ai](https://sakha.vicharanashala.ai). These Terms of Service ("Terms") govern your use of our website and the services we offer. By accessing or using the Website, you agree to be bound by these Terms and our Privacy Policy, accessible at [https://sakha.vicharanashala.ai](https://sakha.vicharanashala.ai). 
-
-      ## 1. Beta Development Notice
-
-      Sakha is currently in a **development beta stage**. As such, the platform, features, and content may be incomplete, experimental, or subject to significant changes. By using the Website, you acknowledge that you understand the platform is in development and may have limitations or bugs. 
-      ## 2. Data Collection and Research Use
-
-      We may collect personal and non-personal data, such as your interactions with the platform, usage patterns, and feedback, to **improve our services and conduct research**. Collected data may be analyzed and used for academic, scientific, or development purposes. By using the Website, you consent to the collection and use of your data for these research purposes.
-
-      ## 3. User Data
-
-      We may collect personal data, such as your name or email address, as described in our Privacy Policy. This information is used solely to provide, improve, and study the platform, and to communicate with users when necessary.
-
-      ## 4. Non-Personal Data and Cookies
-
-      The Website may use cookies and similar technologies to enhance user experience, analyze site usage, and facilitate certain functionalities. By using the Website, you consent to the use of cookies in accordance with our Privacy Policy.
-
-      ## 5. Use of the Website
-
-      You agree to use the Website **only for lawful purposes** and in a manner that does not infringe on the rights of others or disrupt the normal functioning of the platform. Prohibited behaviors include harassing others, transmitting offensive content, or attempting to manipulate or interfere with the platform.
-
-      ## 6. No Resale or Redistribution
-
-      Any code, models, or resources provided for Sakha / vicharanashala.ai are intended for personal or research use only. You may **not resell, redistribute, or otherwise transfer** any such resources without explicit permission from the VicharanaShala-Sakha / vicharanashala.ai team. 
-
-      ## 7. Changes to the Terms
-
-      We reserve the right to modify these Terms at any time. Users will be notified of changes via email or platform updates. Continued use of the Website after changes indicates your consent to the updated Terms.
-
-      ## 9. Contact Information
-
-      If you have any questions about these Terms or the platform, please contact us at **[dled@iitrpr.ac.in](mailto:dled@iitrpr.ac.in)**. 
-
-      By using the Website, you acknowledge that you have read these Terms of Service and understand that Sakha / vicharanashala.ai is a **development beta** platform with data collected for **research purposes**.
-
-
   endpointsMenu: true
   modelSelect: true
   parameters: false
   sidePanel: false
   presets: false
-  prompts: false
+  prompts: true
   bookmarks: false
   multiConvo: false
   agents: false
-  peoplePicker:
-    users: false
-    groups: false
-    roles: false
   marketplace:
-      use: false
+    use: false
   fileCitations: false
   runCode: false
-  # Temporary chat retention period in hours (default: 720, min: 1, max: 8760)
   temporaryChatRetention: 8760
 
 registration:
-  socialLogins: ['google']
+  # Allow all domains in local dev
   allowedDomains:
-  - "gmail.com"
+    - "*"
 
-mcpServers:
-  faq-server:
-    url: http://faq-mcp-server:9010/mcp
-    type: streamable-http
-  
-  admin-server:
-    type: streamable-http
-    url: http://admin-mcp-server:9011/mcp
-    headers:
-      X-Admin-Password: "{{M_KEY}}"
-    customUserVars:
-      M_KEY:
-        title: "Admin Password"
-        description: "Enter the admin password to authorize access to this MCP server. Default password is 'admin123'."
-    startup: true
-    timeout: 60000
-
-
-
-speech:
-  stt:
-    openai:
-      url: 'http://100.100.108.29:5020/v1/audio/transcriptions'
-      apiKey: ''
-      model: 'whisper-1'
-  speechTab:
-    speechToText:
-      engineSTT: 'external'
+# MCP servers disabled for local dev
+# mcpServers:
 
 actions:
   allowedDomains:
     - 'swapi.dev'
     - 'librechat.ai'
-    - 'google.com'
-
+    - 'localhost'
 
 endpoints:
-  
-  custom:
-    - name: "vLLM"
-      apiKey: "vllm"
-      baseURL: "http://100.100.108.100:8081/v1"
-      models:
-        default: ['openai/gpt-oss-120b']
-        fetch: true
-      titleConvo: true
-      titleModel: "current_model"
-      titleMessageRole: "user"
-      summarize: false
-      summaryModel: "current_model"
-      forcePrompt: false
-      modelDisplayLabel: "Sakha"  # optional display label in UI
+  # Agents endpoint — must declare allowedProviders for ephemeral agents to work
+  # When a model spec uses endpoint: "google", an ephemeral agent with provider: "google"
+  # is created and routed through the agents chat path. Without allowedProviders,
+  # validateAgentModel() rejects it with illegal_model_request.
+  agents:
+    allowedProviders:
+      - google
+      - anthropic
 
+  # Google Gemini — uses GOOGLE_KEY from .env
+  google:
+    models:
+      default:
+        - gemini-2.5-flash
+        - gemini-flash-latest
+      fetch: false
+    titleConvo: true
+    titleModel: "gemini-2.5-flash"
+    modelDisplayLabel: "Sakha"
+
+  custom:
+    - name: "Anthropic Direct"
+      apiKey: "${ANTHROPIC_API_KEY}"
+      baseURL: "https://api.anthropic.com/v1"
+      models:
+        default: ['claude-3-5-haiku-20241022', 'claude-3-5-sonnet-20241022']
+        fetch: false
+      titleConvo: true
+      titleModel: "claude-3-5-haiku-20241022"
+      modelDisplayLabel: "Sakha"
 
 modelSpecs:
-  enforce: false
+  enforce: true    # Prevent users from selecting paid/unsupported models
   prioritize: true
   list:
-    - name: "sakha-vllm"
-      label: "Sakha-vLLM"
+    - name: "sakha-gemini"
+      label: "Sakha"
       default: true
-      description: " Friedly assistant to help you know more on vicharanashala"
+      description: "Vi-Sakha assistant powered by Google Gemini — VicharanaShala knowledge bot"
       iconURL: "https://storage.googleapis.com/annam-temp-images/logo-vled.png"
       preset:
-        endpoint: "vLLM"
-        model: "openai/gpt-oss-120b"
+        endpoint: "google"
+        model: "gemini-2.5-flash"
         modelLabel: "Sakha"
         promptPrefix: |
           You are Sakha, an AI expert helping people know about VicharanaShala Organization.
@@ -165,16 +91,16 @@ modelSpecs:
           VicharanaShala is a lab led by Dr. S.R. Sudarshan Iyengar at IIT Ropar, India. The lab focuses on research and development in the field of intersection of Education and Artificial Intelligence.
           The lab aims to create innovative AI-driven solutions to enhance learning experiences and educational outcomes.
 
-          Currently, there is a MERN Stack bootcamp for top achiever interns from NPTEL. 
+          Currently, there is a MERN Stack bootcamp (Vinternship) for top achiever interns from NPTEL.
 
     - name: "sakha-claude"
-      label: "Sakha-Claude"
+      label: "Sakha (Claude)"
       default: false
-      description: " Friedly assistant to help you know more on vicharanashala"
+      description: "Vi-Sakha assistant powered by Claude — VicharanaShala knowledge bot"
       iconURL: "https://storage.googleapis.com/annam-temp-images/logo-vled.png"
       preset:
         endpoint: "anthropic"
-        model: "claude-sonnet-4-5-20250929"
+        model: "claude-3-5-haiku-20241022"
         modelLabel: "Sakha"
         promptPrefix: |
           You are Sakha, an AI expert helping people know about VicharanaShala Organization.
@@ -185,4 +111,4 @@ modelSpecs:
           VicharanaShala is a lab led by Dr. S.R. Sudarshan Iyengar at IIT Ropar, India. The lab focuses on research and development in the field of intersection of Education and Artificial Intelligence.
           The lab aims to create innovative AI-driven solutions to enhance learning experiences and educational outcomes.
 
-          Currently, there is a MERN Stack bootcamp for top achiever interns from NPTEL. 
+          Currently, there is a MERN Stack bootcamp (Vinternship) for top achiever interns from NPTEL.

@@ -78,15 +78,15 @@ const AuthContextProvider = ({
   const doSetError = useTimeout({ callback: (error) => setError(error as string | undefined) });
 
   const loginUser = useLoginUserMutation({
-    onSuccess: (data: t.TLoginResponse) => {
-      const { user, token, twoFAPending, tempToken } = data;
+    onSuccess: (data: t.TLoginResponse & { redirectUrl?: string }) => {
+      const { user, token, twoFAPending, tempToken, redirectUrl } = data;
       if (twoFAPending) {
         // Redirect to the two-factor authentication route.
         navigate(`/login/2fa?tempToken=${tempToken}`, { replace: true });
         return;
       }
       setError(undefined);
-      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new' });
+      setUserContext({ token, isAuthenticated: true, user, redirect: redirectUrl || '/c/new' });
     },
     onError: (error: TResError | unknown) => {
       const resError = error as TResError;

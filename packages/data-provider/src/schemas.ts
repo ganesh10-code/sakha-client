@@ -575,6 +575,9 @@ export const tMessageSchema = z.object({
   feedback: feedbackSchema.optional(),
   /** metadata */
   metadata: z.record(z.unknown()).optional(),
+  sourceType: z.string().optional(),
+  confidenceScore: z.number().optional(),
+  matchedQuestion: z.string().optional(),
 });
 
 export type MemoryArtifact = {
@@ -620,6 +623,9 @@ export type TMessage = z.input<typeof tMessageSchema> & {
   attachments?: TAttachment[];
   clientTimestamp?: string;
   feedback?: TFeedback;
+  sourceType?: string;
+  confidenceScore?: number;
+  matchedQuestion?: string;
 };
 
 export const coerceNumber = z.union([z.number(), z.string()]).transform((val) => {

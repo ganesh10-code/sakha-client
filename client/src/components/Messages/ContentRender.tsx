@@ -14,6 +14,53 @@ import { cn, getMessageAriaLabel } from '~/utils';
 import { fontSizeAtom } from '~/store/fontSize';
 import store from '~/store';
 
+const RAGBadge = ({
+  sourceType,
+  confidenceScore,
+}: {
+  sourceType?: string;
+  confidenceScore?: number;
+}) => {
+  if (!sourceType || sourceType === 'LLM_FALLBACK') {
+    if (sourceType === 'LLM_FALLBACK') {
+      return (
+        <div className="mt-2 flex justify-start">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-medium text-gray-500 opacity-80 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
+            <span>🤖</span>
+            <span>AI Generated</span>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  if (sourceType === 'FAQ_DB') {
+    const scoreText = confidenceScore ? ` (${Math.round(confidenceScore * 100)}%)` : '';
+    return (
+        <div className="mt-2 flex justify-start">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700 dark:border-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+            <span>📘</span>
+            <span>Official FAQ{scoreText}</span>
+          </div>
+        </div>
+    );
+  }
+
+  if (sourceType === 'GOLDEN_DB') {
+    return (
+        <div className="mt-2 flex justify-start">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+            <span>🏆</span>
+            <span>Verified Answer</span>
+          </div>
+        </div>
+    );
+  }
+
+  return null;
+};
+
 type ContentRenderProps = {
   message?: TMessage;
   isSubmitting?: boolean;
@@ -161,6 +208,12 @@ const ContentRender = memo(
                 conversationId={conversation?.conversationId}
                 content={msg.content as Array<TMessageContentParts | undefined>}
               />
+              {!msg.isCreatedByUser && (
+                <RAGBadge
+                  sourceType={msg.sourceType}
+                  confidenceScore={msg.confidenceScore}
+                />
+              )}
             </div>
             {hasNoChildren && effectiveIsSubmitting ? (
               <PlaceholderRow />

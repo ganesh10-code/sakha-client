@@ -62,8 +62,12 @@ const startServer = async () => {
   await performStartupChecks(appConfig);
   await updateInterfacePermissions(appConfig);
 
+  let indexHTML = '';
+
+if (process.env.NODE_ENV === 'production') {
   const indexPath = path.join(appConfig.paths.dist, 'index.html');
-  let indexHTML = fs.readFileSync(indexPath, 'utf8');
+  indexHTML = fs.readFileSync(indexPath, 'utf8');
+}
 
   // In order to provide support to serving the application in a sub-directory
   // We need to update the base href if the DOMAIN_CLIENT is specified and not the root path
@@ -162,20 +166,34 @@ const startServer = async () => {
 
   app.use(ErrorController);
 
-  app.use((req, res) => {
-    res.set({
-      'Cache-Control': process.env.INDEX_CACHE_CONTROL || 'no-cache, no-store, must-revalidate',
-      Pragma: process.env.INDEX_PRAGMA || 'no-cache',
-      Expires: process.env.INDEX_EXPIRES || '0',
+ app.use((req, res) => {
+  if (process.env.NODE_ENV !== 'production') {
+    return res.status(404).json({
+      message: 'Frontend handled by Vite dev server',
     });
+  }
 
-    const lang = req.cookies.lang || req.headers['accept-language']?.split(',')[0] || 'en-US';
-    const saneLang = lang.replace(/"/g, '&quot;');
-    let updatedIndexHtml = indexHTML.replace(/lang="en-US"/g, `lang="${saneLang}"`);
-
-    res.type('html');
-    res.send(updatedIndexHtml);
+  res.set({
+    'Cache-Control': process.env.INDEX_CACHE_CONTROL || 'no-cache, no-store, must-revalidate',
+    Pragma: process.env.INDEX_PRAGMA || 'no-cache',
+    Expires: process.env.INDEX_EXPIRES || '0',
   });
+
+  const lang =
+    req.cookies.lang ||
+    req.headers['accept-language']?.split(',')[0] ||
+    'en-US';
+
+  const saneLang = lang.replace(/"/g, '&quot;');
+
+  let updatedIndexHtml = indexHTML.replace(
+    /lang="en-US"/g,
+    `lang="${saneLang}"`
+  );
+
+  res.type('html');
+  res.send(updatedIndexHtml);
+});
 
   app.listen(port, host, async (err) => {
     if (err) {

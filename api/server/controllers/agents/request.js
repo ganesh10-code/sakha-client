@@ -12,7 +12,22 @@ const {
 const { disposeClient, clientRegistry, requestDataMap } = require('~/server/cleanup');
 const { handleAbortError } = require('~/server/middleware');
 const { logViolation } = require('~/cache');
-const { saveMessage } = require('~/models');
+const { saveMessage, updateMessage, saveConvo, getConvo } = require('~/models');
+const { getRagContext } = require('../../services/RagService');
+
+/**
+ * Safely emits an error to the SSE stream without crashing if no listeners are attached.
+ * GenerationJobManager.emitError uses EventEmitter internally; if the SSE client hasn't
+ * subscribed yet there are no 'error' listeners and Node.js throws ERR_UNHANDLED_ERROR.
+ */
+function safeEmitError(streamId, message) {
+  try {
+    GenerationJobManager.emitError(streamId, message);
+  } catch (err) {
+    // ERR_UNHANDLED_ERROR means no SSE subscriber was listening yet — not fatal.
+    logger.warn(`[safeEmitError] Could not emit error to stream ${streamId}: ${err.message}`);
+  }
+}
 
 function createCloseHandler(abortController) {
   return function (manual) {
@@ -44,12 +59,22 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     conversationId: reqConversationId,
     isContinued = false,
     editedContent = null,
-    parentMessageId = null,
     overrideParentMessageId = null,
     responseMessageId: editedResponseMessageId = null,
   } = req.body;
 
+  let parentMessageId = req.body.parentMessageId || Constants.NO_PARENT;
+
   const userId = req.user.id;
+  let ragResult = { 
+    sourceType: 'LLM_FALLBACK', 
+    confidenceScore: 0, 
+    matchedQuestion: null,
+    ragMatchedQuestion: null,
+    retrievalSource: 'Gemini',
+    normalizedQuery: text,
+    originalQuery: text
+  };
 
   const { allowed, pendingRequests, limit } = await checkAndIncrementPendingRequest(userId);
   if (!allowed) {
@@ -117,6 +142,14 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           user: userId,
           endpoint: endpointOption.endpoint,
           model: endpointOption.modelOptions?.model || endpointOption.model_parameters?.model,
+          sourceType: ragResult.sourceType,
+          confidenceScore: ragResult.confidenceScore,
+          matchedQuestion: ragResult.matchedQuestion,
+          ragMatchedQuestion: ragResult.ragMatchedQuestion,
+          retrievalSource: ragResult.retrievalSource,
+          normalizedQuery: ragResult.normalizedQuery,
+          originalQuery: ragResult.originalQuery,
+          queryLogId: ragResult.queryLogId,
         };
 
         if (req.body?.agent_id) {
@@ -138,13 +171,34 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     });
 
     /** @type {{ client: TAgentClient; userMCPAuthMap?: Record<string, Record<string, string>> }} */
-    const result = await initializeClient({
-      req,
-      res,
-      endpointOption,
-      // Use the job's abort controller signal - allows abort via GenerationJobManager.abortJob()
-      signal: job.abortController.signal,
-    });
+    let result;
+    try {
+      result = await initializeClient({
+        req,
+        res,
+        endpointOption,
+        // Use the job's abort controller signal - allows abort via GenerationJobManager.abortJob()
+        signal: job.abortController.signal,
+      });
+
+      if (!result || !result.client) {
+        throw new Error('Failed to initialize AI client');
+      }
+    } catch (initError) {
+      logger.error('[ResumableAgentController] Initialization failed:', initError);
+      const isNoKey = initError.message?.includes('no_user_key') ||
+        (initError.message && JSON.parse(initError.message.startsWith('{') ? initError.message : '{}')?.type === 'no_user_key');
+      const errorMessage = isNoKey
+        ? 'Missing API Key: Please configure a valid API key for the selected provider.'
+        : initError.message || 'Initialization failed';
+
+      // Notify the SSE client of the error via the GenerationJobManager (safe: no-op if no listeners)
+      job.resolveReady(); // Ensure any wait ends
+      safeEmitError(streamId, errorMessage);
+      GenerationJobManager.completeJob(streamId, errorMessage);
+      await decrementPendingRequest(userId);
+      return;
+    }
 
     if (job.abortController.signal.aborted) {
       GenerationJobManager.completeJob(streamId, 'Request aborted during initialization');
@@ -154,7 +208,8 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
 
     client = result.client;
 
-    if (client?.sender) {
+    if (client) {
+      client.sender = 'Sakha';
       GenerationJobManager.updateMetadata(streamId, { sender: client.sender });
     }
 
@@ -172,23 +227,161 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       // conversationId is pre-generated, no need to update from callback
     };
 
-    // Start background generation - readyPromise resolves immediately now
     // (sync mechanism handles late subscribers)
     const startGeneration = async () => {
       try {
         // Short timeout as safety net - promise should already be resolved
-        await Promise.race([job.readyPromise, new Promise((resolve) => setTimeout(resolve, 100))]);
-      } catch (waitError) {
-        logger.warn(
-          `[ResumableAgentController] Error waiting for subscriber: ${waitError.message}`,
-        );
-      }
+        await Promise.race([job.readyPromise, new Promise((resolve) => setTimeout(resolve, 500))]);
 
-      try {
+        // ── 1. RAG Stage ──────────────────────────────────────────────────────
+        try {
+          if (typeof text === 'string' && text.length > 0) {
+            ragResult = await getRagContext(
+              text,
+              req?.user?.id || null,
+              req?.body?.conversationId || null,
+              req?.user?.name || req?.user?.username || 'Anonymous'
+            );
+          }
+        } catch (ragError) {
+          logger.error('[RAG] Pipeline error:', ragError);
+          // Non-blocking — bypassLLM stays false, fall through to client.sendMessage()
+        }
+
+        // ── 2a. BYPASS PATH — FAQ_DB / GOLDEN_DB / non-streaming Gemini ───────
+        // When bypassLLM is true, we already have the final answer in
+        // ragResult.directAnswer. Skip client.sendMessage() entirely to avoid
+        // the [GoogleGenerativeAI Error]: Failed to parse stream crash.
+        if (ragResult.bypassLLM && ragResult.directAnswer) {
+          logger.info(`[RAG] bypassLLM=true (${ragResult.sourceType}) — building response directly`);
+
+          // Build user message manually
+          const userMessageId = crypto.randomUUID();
+          const responseMessageId = crypto.randomUUID();
+          const isNewConvo = !reqConversationId || reqConversationId === 'new';
+
+          const builtUserMessage = {
+            messageId: userMessageId,
+            conversationId,
+            parentMessageId,
+            sender: 'User',
+            text,
+            isCreatedByUser: true,
+            error: false,
+            unfinished: false,
+            user: userId,
+            endpoint: endpointOption.endpoint,
+          };
+
+          // Emit 'created' event so the frontend renders the user bubble
+          GenerationJobManager.emitChunk(streamId, {
+            created: true,
+            message: builtUserMessage,
+            streamId,
+          });
+
+          // Store metadata for resume capability
+          GenerationJobManager.updateMetadata(streamId, {
+            responseMessageId,
+            userMessage: {
+              messageId: userMessageId,
+              parentMessageId,
+              conversationId,
+              text,
+            },
+          });
+
+          // Build response message
+          const responseMessage = {
+            messageId: responseMessageId,
+            conversationId,
+            parentMessageId: userMessageId,
+            sender: client?.sender || 'Sakha',
+            text: ragResult.directAnswer,
+            isCreatedByUser: false,
+            error: false,
+            unfinished: false,
+            user: userId,
+            endpoint: endpointOption.endpoint,
+            model: endpointOption.modelOptions?.model || endpointOption.model_parameters?.model,
+            sourceType: ragResult.sourceType,
+            confidenceScore: ragResult.confidenceScore,
+            matchedQuestion: ragResult.matchedQuestion,
+            ragMatchedQuestion: ragResult.ragMatchedQuestion,
+            retrievalSource: ragResult.retrievalSource,
+            normalizedQuery: ragResult.normalizedQuery,
+            originalQuery: ragResult.originalQuery,
+            queryLogId: ragResult.queryLogId,
+          };
+
+          // Persist user message
+          await saveMessage(req, builtUserMessage, {
+            context: 'agents/request.js - bypass user message save',
+          });
+
+          // Persist response message
+          await saveMessage(req, { ...responseMessage }, {
+            context: 'agents/request.js - bypass response message save',
+          });
+
+          // Attach queryLogId → messageId in the Vi-Sakha microservice
+          if (ragResult.queryLogId) {
+            const axios = require('axios');
+            axios.patch(
+              `http://localhost:3091/query-log/${ragResult.queryLogId}/attach-message`,
+              { messageId: responseMessageId },
+            ).catch(err => logger.warn('[RAG] attach-message failed: ' + err.message));
+          }
+
+          // Get or create conversation record
+          let convoData = await getConvo(userId, conversationId).catch(() => null);
+          if (!convoData) {
+            convoData = await saveConvo(req, {
+              conversationId,
+              title: text.substring(0, 60),
+              endpoint: endpointOption.endpoint,
+              model: endpointOption.modelOptions?.model || endpointOption.model_parameters?.model,
+              user: userId,
+            }, { context: 'agents/request.js - bypass saveConvo' }).catch(() => ({}));
+          }
+
+          const conversation = { ...convoData };
+          conversation.title = conversation.title || text.substring(0, 60) || 'New Chat';
+
+          const finalEvent = {
+            final: true,
+            conversation,
+            title: conversation.title,
+            requestMessage: sanitizeMessageForTransmit(builtUserMessage),
+            responseMessage: { ...responseMessage },
+          };
+
+          GenerationJobManager.emitDone(streamId, finalEvent);
+          GenerationJobManager.completeJob(streamId);
+          await decrementPendingRequest(userId);
+
+          if (addTitle && parentMessageId === Constants.NO_PARENT && isNewConvo) {
+            addTitle(req, { text, response: { ...responseMessage }, client })
+              .catch(err => logger.error('[ResumableAgentController] Title gen error', err))
+              .finally(() => { if (client) disposeClient(client); });
+          } else {
+            if (client) disposeClient(client);
+          }
+
+          return; // done — no Gemini streaming needed
+        }
+
+        // ── 2b. LLM PATH — only reached if bypassLLM is false (safety net) ────
+        logger.info('[LLM] bypassLLM=false — calling client.sendMessage()');
+
+        if (ragResult.promptPrefix) {
+          endpointOption.promptPrefix =
+            (endpointOption.promptPrefix || '') + '\n\n' + ragResult.promptPrefix;
+        }
+
         const onStart = (userMsg, respMsgId, _isNewConvo) => {
           userMessage = userMsg;
 
-          // Store userMessage and responseMessageId upfront for resume capability
           GenerationJobManager.updateMetadata(streamId, {
             responseMessageId: respMsgId,
             userMessage: {
@@ -230,7 +423,19 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           },
         };
 
+        logger.info('[LLM] Request started');
         const response = await client.sendMessage(text, messageOptions);
+        logger.info('[LLM] Stream completed');
+
+        // Attach RAG metadata to response
+        response.sourceType = ragResult.sourceType;
+        response.confidenceScore = ragResult.confidenceScore;
+        response.matchedQuestion = ragResult.matchedQuestion;
+        response.ragMatchedQuestion = ragResult.ragMatchedQuestion;
+        response.retrievalSource = ragResult.retrievalSource;
+        response.normalizedQuery = ragResult.normalizedQuery;
+        response.originalQuery = ragResult.originalQuery;
+        response.queryLogId = ragResult.queryLogId;
 
         const messageId = response.messageId;
         const endpoint = endpointOption.endpoint;
@@ -240,6 +445,31 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         delete response.databasePromise;
 
         const { conversation: convoData = {} } = await databasePromise;
+
+        try {
+          await updateMessage(req, {
+            messageId: response.messageId,
+            sourceType: response.sourceType,
+            confidenceScore: response.confidenceScore,
+            matchedQuestion: response.matchedQuestion,
+            ragMatchedQuestion: response.ragMatchedQuestion,
+            retrievalSource: response.retrievalSource,
+            normalizedQuery: response.normalizedQuery,
+            originalQuery: response.originalQuery,
+            queryLogId: response.queryLogId,
+          }, { context: 'agents/request.js - save RAG fields' });
+
+          if (response.queryLogId) {
+            const axios = require('axios');
+            await axios.patch(
+              `http://localhost:3091/query-log/${response.queryLogId}/attach-message`,
+              { messageId: response.messageId },
+            ).catch(err => logger.error('Failed to attach messageId to queryLog: ' + err.message));
+          }
+        } catch (updateErr) {
+          logger.error('Failed to update message with RAG metadata', updateErr);
+        }
+
         const conversation = { ...convoData };
         conversation.title =
           conversation && !conversation.title ? null : conversation?.title || 'New Chat';
@@ -255,7 +485,6 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           delete userMessage.image_urls;
         }
 
-        // Check abort state BEFORE calling completeJob (which triggers abort signal for cleanup)
         const wasAbortedBeforeComplete = job.abortController.signal.aborted;
         const isNewConvo = !reqConversationId || reqConversationId === 'new';
         const shouldGenerateTitle =
@@ -264,8 +493,6 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           isNewConvo &&
           !wasAbortedBeforeComplete;
 
-        // Save user message BEFORE sending final event to avoid race condition
-        // where client refetch happens before database is updated
         if (!client.skipSaveUserMessage && userMessage) {
           await saveMessage(req, userMessage, {
             context: 'api/server/controllers/agents/request.js - resumable user message',
@@ -326,15 +553,13 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           }
         }
       } catch (error) {
-        // Check if this was an abort (not a real error)
         const wasAborted = job.abortController.signal.aborted || error.message?.includes('abort');
 
         if (wasAborted) {
           logger.debug(`[ResumableAgentController] Generation aborted for ${streamId}`);
-          // abortJob already handled emitDone and completeJob
         } else {
           logger.error(`[ResumableAgentController] Generation error for ${streamId}:`, error);
-          GenerationJobManager.emitError(streamId, error.message || 'Generation failed');
+          safeEmitError(streamId, error.message || 'Generation failed');
           GenerationJobManager.completeJob(streamId, error.message);
         }
 
@@ -344,7 +569,6 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           disposeClient(client);
         }
 
-        // Don't continue to title generation after error/abort
         return;
       }
     };
@@ -354,16 +578,17 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       logger.error(
         `[ResumableAgentController] Unhandled error in background generation: ${err.message}`,
       );
+      safeEmitError(streamId, err.message);
       GenerationJobManager.completeJob(streamId, err.message);
       await decrementPendingRequest(userId);
     });
   } catch (error) {
-    logger.error('[ResumableAgentController] Initialization error:', error);
+    logger.error('[ResumableAgentController] Fatal error:', error);
     if (!res.headersSent) {
       res.status(500).json({ error: error.message || 'Failed to start generation' });
     } else {
-      // JSON already sent, emit error to stream so client can receive it
-      GenerationJobManager.emitError(streamId, error.message || 'Failed to start generation');
+      // JSON already sent, emit error to stream so client can receive it (safe: no-op if no listeners)
+      safeEmitError(streamId, error.message || 'Failed to start generation');
     }
     GenerationJobManager.completeJob(streamId, error.message);
     await decrementPendingRequest(userId);

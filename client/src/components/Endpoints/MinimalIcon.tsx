@@ -31,7 +31,7 @@ const MinimalIcon: React.FC<IconProps> = (props) => {
       icon: <OpenAIMinimalIcon className={iconClassName} />,
       name: props.chatGptLabel ?? 'ChatGPT',
     },
-    [EModelEndpoint.google]: { icon: <GoogleMinimalIcon />, name: props.modelLabel ?? 'Google' },
+    [EModelEndpoint.google]: { icon: <img src="/assets/logo.svg" alt="Sakha" style={{ width: 20, height: 20 }} />, name: props.modelLabel ?? 'Sakha' },
     [EModelEndpoint.anthropic]: {
       icon: <AnthropicIcon className="icon-md shrink-0 dark:text-white" />,
       name: props.modelLabel ?? 'Claude',
